@@ -37,6 +37,16 @@ fn amber(sc: &Scheme) -> Color32 {
     if sc.dark { Color32::from_rgb(0xF2, 0xB8, 0x4B) } else { Color32::from_rgb(0x9A, 0x62, 0x00) }
 }
 
+fn tint_chip(ui: &mut egui::Ui, sc: &Scheme, text: &str, c: Color32) {
+    egui::Frame::new().fill(theme::mix(sc.surface, c, 0.2)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::symmetric(9, 2)).show(ui, |ui| {
+        ui.label(RichText::new(text).small().strong().color(c));
+    });
+}
+
+fn count_chip(ui: &mut egui::Ui, sc: &Scheme, a: Action, n: usize) {
+    tint_chip(ui, sc, &format!("{} {n}", a.sign()), action_color(sc, a));
+}
+
 fn badge(ui: &mut egui::Ui, sc: &Scheme, a: Action) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
     let c = action_color(sc, a);
@@ -54,7 +64,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     egui::SidePanel::left("editor")
         .resizable(true)
         .show_separator_line(false)
-        .default_width(560.0)
+        .default_width(520.0)
         .width_range(380.0..=900.0)
         .frame(egui::Frame::new().fill(sc.surface_container_low).inner_margin(Margin { left: 12, right: 6, top: 0, bottom: 12 }))
         .show(ctx, |ui| sheet(ui, &sc, |ui| editor(app, ui, &sc)));
@@ -141,11 +151,11 @@ fn editor(app: &mut App, ui: &mut egui::Ui, sc: &Scheme) {
             if ui.add_enabled(app.dirty(), sc.filled("💾  Save")).on_hover_text("Ctrl+S").clicked() {
                 app.save();
             }
-            if ui.add(sc.tonal("📂  Open")).on_hover_text("open a file or a repo folder").clicked() {
+            if ui.add(sc.tonal("🗁  Open")).on_hover_text("open a file or a repo folder").clicked() {
                 app.browse_open();
             }
             if app.dirty() {
-                chip(ui, sc, "unsaved", Role::Tertiary);
+                ui.label(RichText::new("unsaved").color(amber(sc)));
             }
         });
     });
@@ -202,7 +212,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, sc: &Scheme) {
             chip(ui, sc, &format!("✖ {errors} error{}", if errors == 1 { "" } else { "s" }), Role::Error);
         }
         if warnings > 0 {
-            chip(ui, sc, &format!("⚠ {warnings} warning{}", if warnings == 1 { "" } else { "s" }), Role::Tertiary);
+            tint_chip(ui, sc, &format!("⚠ {warnings} warning{}", if warnings == 1 { "" } else { "s" }), amber(sc));
         }
     });
     if !app.issues.is_empty() {
@@ -228,15 +238,7 @@ fn editor(app: &mut App, ui: &mut egui::Ui, sc: &Scheme) {
 
 fn right(app: &mut App, ui: &mut egui::Ui, sc: &Scheme) {
     ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(RichText::new("Plan").size(22.0).color(sc.on_surface));
-            let sub = match (&app.live, app.fetched_at) {
-                (Some(l), Some(t)) => format!("vs 1Claw: {} vaults, {} agents, {} policies · read at {}", l.vaults.len(), l.agents.len(), l.policies.len(), t.format("%H:%M:%S")),
-                _ if app.client.is_none() => "not connected, lint and the access view work offline".into(),
-                _ => "reading the org...".into(),
-            };
-            ui.label(RichText::new(sub).color(sc.on_surface_variant));
-        });
+        ui.label(RichText::new("Plan").size(22.0).color(sc.on_surface));
         right_row(ui, |ui| {
             let n = app.plan.as_ref().map(|p| p.changes.len()).unwrap_or(0);
             let ok = n > 0 && !app.applying && app.plan.as_ref().is_some_and(|p| p.errors.is_empty());
@@ -257,6 +259,12 @@ fn right(app: &mut App, ui: &mut egui::Ui, sc: &Scheme) {
             }
         });
     });
+    let sub = match (&app.live, app.fetched_at) {
+        (Some(l), Some(t)) => format!("file vs 1Claw ({} vaults, {} agents, {} policies), read at {}", l.vaults.len(), l.agents.len(), l.policies.len(), t.format("%H:%M")),
+        _ if app.client.is_none() => "not connected, lint and the access view work offline".into(),
+        _ => "reading the org...".into(),
+    };
+    ui.label(RichText::new(sub).color(sc.on_surface_variant));
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         let log = if app.log.is_empty() { "Apply log".to_string() } else { format!("Apply log · {}", app.log.len()) };
@@ -355,21 +363,16 @@ fn group_card(ui: &mut egui::Ui, sc: &Scheme, g: &Group, changes: &[&Change]) {
             ui.label(RichText::new(icon).size(16.0));
             ui.label(RichText::new(name).size(17.0).strong().color(sc.on_surface));
             ui.label(RichText::new(kind).small().color(sc.on_surface_variant));
-            right_row(ui, |ui| {
-                for a in [Action::Delete, Action::Update, Action::Create] {
-                    let n = changes.iter().filter(|c| c.action == a).count();
-                    if n > 0 {
-                        let role = match a {
-                            Action::Create => Role::Success,
-                            Action::Update => Role::Tertiary,
-                            Action::Delete => Role::Error,
-                        };
-                        chip(ui, sc, &format!("{} {n}", a.sign()), role);
-                    }
+            ui.add_space(6.0);
+            for a in [Action::Create, Action::Update, Action::Delete] {
+                let n = changes.iter().filter(|c| c.action == a).count();
+                if n > 0 {
+                    count_chip(ui, sc, a, n);
                 }
-            });
+            }
         });
-        ui.add_space(2.0);
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.y = 3.0;
         for c in changes {
             let (rect, _) = (ui.available_rect_before_wrap(), ());
             let top = rect.top();
@@ -379,13 +382,12 @@ fn group_card(ui: &mut egui::Ui, sc: &Scheme, g: &Group, changes: &[&Change]) {
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(RichText::new(&c.title).color(sc.on_surface)).truncate());
                 if c.drift {
-                    chip(ui, sc, "drift", Role::Tertiary);
+                    tint_chip(ui, sc, "drift", amber(sc));
                 }
             });
             for d in &c.details {
-                ui.horizontal(|ui| {
-                    ui.add_space(40.0);
-                    ui.add(egui::Label::new(RichText::new(d).small().monospace().color(sc.on_surface_variant)).truncate());
+                egui::Frame::new().inner_margin(Margin { left: 44, ..Default::default() }).show(ui, |ui| {
+                    ui.add(egui::Label::new(RichText::new(d).monospace().size(11.5).color(sc.on_surface_variant)).truncate());
                 });
             }
             let bottom = ui.min_rect().bottom();
@@ -405,8 +407,8 @@ fn access_view(app: &mut App, ui: &mut egui::Ui, sc: &Scheme) {
     }
     ui.label(RichText::new("From the file, not from 1Claw: what each agent could do on a path matching each pattern. Highest priority wins, deny beats allow at the same priority.").small().color(sc.on_surface_variant));
     ui.add_space(8.0);
-    let col_w = 118.0;
-    let name_w = 170.0;
+    let col_w = 104.0;
+    let name_w = 160.0;
     egui::ScrollArea::both().id_salt("matrix").auto_shrink([false, false]).show(ui, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         ui.horizontal(|ui| {
@@ -438,14 +440,14 @@ fn access_view(app: &mut App, ui: &mut egui::Ui, sc: &Scheme) {
                     let p = ui.painter();
                     match cell {
                         None => {
-                            p.text(rect.left_center() + egui::vec2(4.0, 0.0), egui::Align2::LEFT_CENTER, "no vault access", egui::FontId::proportional(11.5), sc.outline);
+                            p.text(rect.left_center() + egui::vec2(4.0, 0.0), egui::Align2::LEFT_CENTER, "no access", egui::FontId::proportional(11.5), sc.outline);
                             resp.on_hover_text("the agent is limited to other vaults");
                         }
                         Some(v) => {
                             let mut tip = String::new();
                             for (i, (verdict, l)) in v.iter().zip(["R", "W", "D", "L"]).enumerate() {
-                                let x = rect.left() + i as f32 * 27.0;
-                                let pill = egui::Rect::from_min_size(egui::pos2(x, rect.top() + 2.0), egui::vec2(24.0, 24.0));
+                                let x = rect.left() + i as f32 * 24.0;
+                                let pill = egui::Rect::from_min_size(egui::pos2(x, rect.top() + 3.0), egui::vec2(21.0, 22.0));
                                 let denied = verdict.why.starts_with("denied");
                                 let (bg, fg) = if verdict.allowed {
                                     (sc.success_container, sc.on_success_container)
@@ -540,9 +542,9 @@ fn confirm_apply(app: &mut App, ctx: &egui::Context, sc: &Scheme) {
         ui.label(RichText::new(format!("{} changes on {host}, in this order: vaults, agents, policies (denies first), removals last.", p.changes.len())).color(sc.on_surface_variant));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            chip(ui, sc, &format!("+ {} to add", p.count(Action::Create)), Role::Success);
-            chip(ui, sc, &format!("~ {} to change", p.count(Action::Update)), Role::Tertiary);
-            chip(ui, sc, &format!("− {} to remove", p.count(Action::Delete)), Role::Error);
+            tint_chip(ui, sc, &format!("+ {} to add", p.count(Action::Create)), action_color(sc, Action::Create));
+            tint_chip(ui, sc, &format!("~ {} to change", p.count(Action::Update)), action_color(sc, Action::Update));
+            tint_chip(ui, sc, &format!("− {} to remove", p.count(Action::Delete)), action_color(sc, Action::Delete));
         });
         let dels: Vec<&Change> = p.changes.iter().filter(|c| c.action == Action::Delete || c.title.starts_with("disable")).collect();
         if !dels.is_empty() {
@@ -621,7 +623,7 @@ fn keys_dialog(app: &mut App, ctx: &egui::Context, sc: &Scheme) {
                 });
                 let mut k = key.as_str();
                 ui.add(egui::TextEdit::singleline(&mut k).font(egui::TextStyle::Monospace).desired_width(300.0));
-                if ui.add(sc.tonal("⎘ Copy")).clicked() {
+                if ui.add(sc.tonal("📋 Copy")).clicked() {
                     ui.ctx().copy_text(key.clone());
                 }
             });
@@ -691,7 +693,7 @@ fn browse_dialog(app: &mut App, ctx: &egui::Context, sc: &Scheme) {
                 entries.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.to_lowercase().cmp(&b.1.to_lowercase())));
                 for (is_dir, name, path) in entries {
                     let has = is_dir && (path.join(FILE_NAME).exists() || path.join("1claw.yml").exists());
-                    let label = if is_dir { format!("📁  {name}{}", if has { "   ·  1claw.yaml" } else { "" }) } else { format!("📄  {name}") };
+                    let label = if is_dir { format!("🗀  {name}{}", if has { "   ·  1claw.yaml" } else { "" }) } else { format!("📄  {name}") };
                     let r = theme::nav_item(ui, sc, &label, false, 34.0);
                     if r.clicked() {
                         if is_dir && !has {
