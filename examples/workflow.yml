@@ -1,0 +1,44 @@
+# .github/workflows/1claw.yml
+# plan on every pull request that touches the file, apply when it lands on main
+name: 1claw access
+
+on:
+  pull_request:
+    paths: [1claw.yaml]
+  push:
+    branches: [main]
+    paths: [1claw.yaml]
+  schedule:
+    - cron: "23 7 * * *"   # daily drift check
+
+permissions:
+  contents: read
+  pull-requests: write   # plan comment on the PR
+
+concurrency:
+  group: 1claw-apply
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Codrax/1claw-policy-as-code@main
+        with:
+          api-key: ${{ secrets.ONECLAW_API_KEY }}
+          command: plan
+          # the nightly run fails when someone changed things in the dashboard
+          fail-on-changes: ${{ github.event_name == 'schedule' }}
+
+  apply:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: 1claw   # add required reviewers here for a manual gate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Codrax/1claw-policy-as-code@main
+        with:
+          api-key: ${{ secrets.ONECLAW_API_KEY }}
+          command: apply

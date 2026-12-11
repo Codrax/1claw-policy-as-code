@@ -1,0 +1,84 @@
+name: 1Claw policy as code
+description: Plan and apply 1Claw vaults, agents and access policies from a YAML file, like terraform plan / apply.
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  api-key:
+    description: 1Claw API key (1ck_...) that can manage vaults, policies and agents
+    required: true
+  command:
+    description: plan or apply
+    default: plan
+  file:
+    description: path to the YAML file (or the folder it's in)
+    default: 1claw.yaml
+  comment:
+    description: on pull requests, also post the plan as a PR comment
+    default: "true"
+  fail-on-changes:
+    description: fail the step when plan finds changes (for scheduled drift checks)
+    default: "false"
+  keys-out:
+    description: on apply, write new agent keys to this file (0600) instead of masking them in the log
+    default: ""
+  base-url:
+    description: 1Claw API base url
+    default: https://api.1claw.co
+
+outputs:
+  changes:
+    description: number of planned changes
+    value: ${{ steps.run.outputs.changes }}
+  summary:
+    description: one line plan summary
+    value: ${{ steps.run.outputs.summary }}
+
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ${{ github.action_path }}
+    - name: build claw-plan
+      shell: bash
+      run: cargo install --path "${{ github.action_path }}" --no-default-features --locked --root "$RUNNER_TEMP/claw-plan"
+
+    - name: claw-plan ${{ inputs.command }}
+      id: run
+      shell: bash
+      env:
+        ONECLAW_API_KEY: ${{ inputs.api-key }}
+        ONECLAW_BASE_URL: ${{ inputs.base-url }}
+      run: |
+        bin="$RUNNER_TEMP/claw-plan/bin/claw-plan"
+        case "${{ inputs.command }}" in
+          plan)
+            set +e
+            "$bin" plan -f "${{ inputs.file }}" --md "$RUNNER_TEMP/claw-plan.md"
+            code=$?
+            set -e
+            # 2 = there are changes, that's not a failure unless asked
+            if [ $code -eq 2 ] && [ "${{ inputs.fail-on-changes }}" != "true" ]; then code=0; fi
+            exit $code
+            ;;
+          apply)
+            args=(apply -f "${{ inputs.file }}" --auto-approve)
+            [ -n "${{ inputs.keys-out }}" ] && args+=(--keys-out "${{ inputs.keys-out }}")
+            "$bin" "${args[@]}"
+            ;;
+          *)
+            echo "unknown command: ${{ inputs.command }} (plan or apply)"; exit 1 ;;
+        esac
+
+    - name: comment the plan
+      if: always() && inputs.command == 'plan' && inputs.comment == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        [ -f "$RUNNER_TEMP/claw-plan.md" ] || exit 0
+        gh pr comment "${{ github.event.pull_request.number }}" -R "${{ github.repository }}" --body-file "$RUNNER_TEMP/claw-plan.md" \
+          || echo "couldn't comment (needs pull-requests: write), the plan is in the step summary"
