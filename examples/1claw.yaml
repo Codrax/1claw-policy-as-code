@@ -1,0 +1,61 @@
+# 1Claw access as code for the acme shop.
+#   claw-plan plan    what would change
+#   claw-plan apply   make it so
+vaults:
+  production:
+    description: live keys for the shop
+    policies:
+      - agent: deploy-bot
+        path: db/**
+        allow: [read]
+      - agent: deploy-bot
+        path: stripe/**
+        deny: [read, write]
+      - agent: billing-worker
+        path: stripe/*
+        allow: [read, list]
+      - agent: ci-runner
+        path: ci/*
+        allow: [read]
+      - user: u-7f3a
+        path: "**"
+        allow: [read, list]
+
+  staging:
+    description: staging copies
+    policies:
+      - agent: deploy-bot
+        path: "**"
+        allow: [read, list]
+      - agent: ci-runner
+        path: "**"
+        allow: [read, list]
+
+  analytics:
+    description: warehouse credentials
+    policies:
+      - agent: report-bot
+        path: warehouse/*
+        allow: [read]
+        expires_at: 2027-06-30
+
+agents:
+  deploy-bot:
+    description: ships the shop
+    vaults: [production, staging]
+
+  ci-runner:
+    description: github actions
+    vaults: [staging, production]
+
+  billing-worker:
+    description: invoices and stripe
+    vaults: [production]
+    scopes: [vault:read]
+
+  report-bot:
+    description: nightly reports
+    vaults: [analytics]
+
+  old-scraper:
+    active: false
